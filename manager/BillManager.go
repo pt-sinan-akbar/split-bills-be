@@ -259,22 +259,42 @@ func (bm BillManager) DynamicUpdateItem(billId string, itemId int, name string, 
 	return bm.recalculateBill(billId)
 }
 
-func (bm BillManager) DynamicUpdateData(id string, tax float64, service float64, rounding *float64) (models.Bill, error) {
+// DynamicUpdateData updates the tax, service, rounding and how they are shown, anything nil keeps its current value.
+func (bm BillManager) DynamicUpdateData(id string, tax *float64, service *float64, rounding *float64, serviceFirst *bool, compoundCharge *bool) (models.Bill, error) {
 	bill, err := bm.GetByID(id)
 	if err != nil {
 		return models.Bill{}, fmt.Errorf("failed to get bill: %v", err)
 	}
-	// keep the current rounding if not given
-	if rounding == nil {
-		rounding = &bill.BillData.Rounding
+	old := *bill.BillData
+	if tax != nil {
+		bill.BillData.Tax = *tax
 	}
-	if toCents(bill.BillData.Tax) == toCents(tax) && toCents(bill.BillData.Service) == toCents(service) && toCents(bill.BillData.Rounding) == toCents(*rounding) {
+	if service != nil {
+		bill.BillData.Service = *service
+	}
+	if rounding != nil {
+		bill.BillData.Rounding = *rounding
+	}
+	if serviceFirst != nil && *serviceFirst != old.ServiceFirst {
+		bill.BillData.ServiceFirst = *serviceFirst
+		// it was about the other charge, so it has to be given again
+		bill.BillData.CompoundCharge = false
+	}
+	if compoundCharge != nil {
+		bill.BillData.CompoundCharge = *compoundCharge
+	}
+	if toCents(old.Tax) != toCents(bill.BillData.Tax) || toCents(old.Service) != toCents(bill.BillData.Service) || toCents(old.Rounding) != toCents(bill.BillData.Rounding) {
+		return bm.saveBillAmounts(bill)
+	}
+	if old.ServiceFirst == bill.BillData.ServiceFirst && old.CompoundCharge == bill.BillData.CompoundCharge {
 		return models.Bill{}, fmt.Errorf("failed to update data: no changes")
 	}
-	bill.BillData.Tax = tax
-	bill.BillData.Service = service
-	bill.BillData.Rounding = *rounding
-	return bm.saveBillAmounts(bill)
+	// only how the charges are shown has changed, so leave every amount as it is
+	bill.BillData.Tax, bill.BillData.Service, bill.BillData.Rounding = old.Tax, old.Service, old.Rounding
+	if err := bm.BDM.EditAsync(int(bill.BillData.ID), bill.BillData); err != nil {
+		return models.Bill{}, fmt.Errorf("failed to update data: %v", err)
+	}
+	return bm.GetByID(id)
 }
 
 // ErrInvalidOrder means a new order does not hold exactly the items or members of the bill.

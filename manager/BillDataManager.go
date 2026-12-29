@@ -67,16 +67,18 @@ func (bdm BillDataManager) EditAsync(id int, obj *models.BillData) error {
 	}
 
 	if err := tx.Model(&oldObj).Updates(map[string]interface{}{
-		"bill_id":    obj.BillId,
-		"store_name": obj.StoreName,
-		"sub_total":  obj.SubTotal,
-		"discount":   obj.Discount,
-		"tax":        obj.Tax,
-		"service":    obj.Service,
-		"rounding":   obj.Rounding,
-		"total":      obj.Total,
-		"misc":       obj.Misc,
-		"updated_at": time.Now(),
+		"bill_id":         obj.BillId,
+		"store_name":      obj.StoreName,
+		"sub_total":       obj.SubTotal,
+		"discount":        obj.Discount,
+		"tax":             obj.Tax,
+		"service":         obj.Service,
+		"rounding":        obj.Rounding,
+		"total":           obj.Total,
+		"misc":            obj.Misc,
+		"service_first":   obj.ServiceFirst,
+		"compound_charge": obj.CompoundCharge,
+		"updated_at":      time.Now(),
 	}).Error; err != nil {
 		tx.Rollback()
 		return err

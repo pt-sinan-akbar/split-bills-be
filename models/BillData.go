@@ -18,5 +18,11 @@ type BillData struct {
 	UpdatedAt time.Time  `gorm:"type:timestamp" json:"updated_at,omitempty"`
 	DeletedAt *time.Time `gorm:"type:timestamp" json:"-"`
 
+	// how the charges are shown, these never change an amount
+	// service is listed before tax
+	ServiceFirst bool `gorm:"not null;default:false" json:"service_first"`
+	// the second charge counts from the subtotal plus the first charge
+	CompoundCharge bool `gorm:"not null;default:false" json:"compound_charge"`
+
 	Bill *Bill `gorm:"foreignKey:BillId " json:"bill,omitempty"`
 }
