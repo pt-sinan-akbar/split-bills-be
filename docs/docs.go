@@ -1270,6 +1270,10 @@ const docTemplate = `{
                     "description": "belongs to a Bill",
                     "type": "string"
                 },
+                "compound_charge": {
+                    "description": "the second charge counts from the subtotal plus the first charge",
+                    "type": "boolean"
+                },
                 "created_at": {
                     "type": "string"
                 },
@@ -1287,6 +1291,10 @@ const docTemplate = `{
                 },
                 "service": {
                     "type": "number"
+                },
+                "service_first": {
+                    "description": "how the charges are shown, these never change an amount\nservice is listed before tax",
+                    "type": "boolean"
                 },
                 "store_name": {
                     "type": "string"
