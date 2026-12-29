@@ -963,7 +963,7 @@ const docTemplate = `{
         },
         "/bills/extract-bill-data": {
             "post": {
-                "description": "Upload an image, extract data using Gemini, and create a bill",
+                "description": "Upload an image, extract data using Gemini, and create a bill named after the store",
                 "consumes": [
                     "multipart/form-data"
                 ],
@@ -975,13 +975,6 @@ const docTemplate = `{
                 ],
                 "summary": "Extract bill data from image",
                 "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Bill Name",
-                        "name": "name",
-                        "in": "formData",
-                        "required": true
-                    },
                     {
                         "type": "file",
                         "description": "Bill Image",

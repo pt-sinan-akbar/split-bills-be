@@ -894,13 +894,9 @@ paths:
     post:
       consumes:
       - multipart/form-data
-      description: Upload an image, extract data using Gemini, and create a bill
+      description: Upload an image, extract data using Gemini, and create a bill named
+        after the store
       parameters:
-      - description: Bill Name
-        in: formData
-        name: name
-        required: true
-        type: string
       - description: Bill Image
         in: formData
         name: image
