@@ -33,23 +33,10 @@ func (bim BillItemManager) DynamicUpdateItem(itemId int, name string, price floa
 			return false, fmt.Errorf("no changes detected")
 		}
 	}
-	newSubtotal := price * float64(quantity)
-	var taxPercent, newTax = 0.0, 0.0
-	if item.Tax != 0 {
-		taxPercent = item.Subtotal / item.Tax
-		newTax = newSubtotal / taxPercent
-	}
-	var servicePercent, newService = 0.0, 0.0
-	if item.Service != 0 {
-		servicePercent = item.Subtotal / item.Service
-		newService = newSubtotal / servicePercent
-	}
 	item.Name = name
 	item.Qty = int64(quantity)
 	item.Price = price
-	item.Subtotal = newSubtotal
-	item.Tax = newTax
-	item.Service = newService
+	item.Subtotal = price * float64(quantity)
 
 	err = bim.EditAsync(itemId, item)
 	if err != nil {
@@ -132,34 +119,13 @@ func (bim BillItemManager) EditAsync(id int, updateObj models.BillItem) error {
 	return tx.Commit().Error
 }
 
-func (bim BillItemManager) DynamicUpdateRecalculateItem(item models.BillItem, taxPercent float64, servicePercent float64) error {
-	item.Tax = item.Subtotal * taxPercent
-	item.Service = item.Subtotal * servicePercent
-
-	err := bim.EditAsync(int(item.ID), item)
-	if err != nil {
-		return fmt.Errorf("id %v, error: %v", item.ID, err)
-	}
-	return nil
-}
-
-func (bim BillItemManager) DynamicCreate(id string, name string, price float64, quantity int, taxPercent float64, servicePercent float64) (models.BillItem, error) {
-	tax := price * float64(quantity) * taxPercent
-	service := price * float64(quantity) * servicePercent
-	subtotal := price * float64(quantity)
-	item := models.BillItem{
+func (bim BillItemManager) DynamicCreate(id string, name string, price float64, quantity int) error {
+	_, err := bim.CreateAsync(models.BillItem{
 		BillId:   id,
 		Name:     name,
 		Qty:      int64(quantity),
 		Price:    price,
-		Subtotal: subtotal,
-		Tax:      tax,
-		Service:  service,
-		Discount: 0.0,
-	}
-	result, err := bim.CreateAsync(item)
-	if err != nil {
-		return models.BillItem{}, fmt.Errorf("failed to create item: %v", err)
-	}
-	return result, nil
+		Subtotal: price * float64(quantity),
+	})
+	return err
 }
