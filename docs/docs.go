@@ -1282,6 +1282,9 @@ const docTemplate = `{
                 "misc": {
                     "type": "string"
                 },
+                "rounding": {
+                    "type": "number"
+                },
                 "service": {
                     "type": "number"
                 },

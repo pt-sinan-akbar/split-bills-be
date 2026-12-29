@@ -73,6 +73,7 @@ func (bdm BillDataManager) EditAsync(id int, obj *models.BillData) error {
 		"discount":   obj.Discount,
 		"tax":        obj.Tax,
 		"service":    obj.Service,
+		"rounding":   obj.Rounding,
 		"total":      obj.Total,
 		"misc":       obj.Misc,
 		"updated_at": time.Now(),

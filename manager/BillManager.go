@@ -193,6 +193,7 @@ func (bm BillManager) NewScannedBill(data helpers.ExtractedBillData) models.Bill
 			Tax:       data.Tax,
 			Service:   data.Service,
 			Discount:  data.Discount,
+			Rounding:  data.Rounding,
 		},
 	}
 	for _, item := range data.Items {
@@ -237,16 +238,21 @@ func (bm BillManager) DynamicUpdateItem(billId string, itemId int, name string, 
 	return bm.recalculateBill(billId)
 }
 
-func (bm BillManager) DynamicUpdateData(id string, tax float64, service float64) (models.Bill, error) {
+func (bm BillManager) DynamicUpdateData(id string, tax float64, service float64, rounding *float64) (models.Bill, error) {
 	bill, err := bm.GetByID(id)
 	if err != nil {
 		return models.Bill{}, fmt.Errorf("failed to get bill: %v", err)
 	}
-	if toCents(bill.BillData.Tax) == toCents(tax) && toCents(bill.BillData.Service) == toCents(service) {
+	// keep the current rounding if not given
+	if rounding == nil {
+		rounding = &bill.BillData.Rounding
+	}
+	if toCents(bill.BillData.Tax) == toCents(tax) && toCents(bill.BillData.Service) == toCents(service) && toCents(bill.BillData.Rounding) == toCents(*rounding) {
 		return models.Bill{}, fmt.Errorf("failed to update data: no changes")
 	}
 	bill.BillData.Tax = tax
 	bill.BillData.Service = service
+	bill.BillData.Rounding = *rounding
 	return bm.saveBillAmounts(bill)
 }
 
@@ -277,7 +283,7 @@ func (bm BillManager) DynamicDeleteItem(billId string, itemId int) (models.Bill,
 }
 
 // recalculateBill must be called after the items of a bill changed. Tax and service keep their rate, or their
-// amount when there is no subtotal to derive a rate from. Discount always keeps its amount.
+// amount when there is no subtotal to derive a rate from. Discount and rounding always keep their amount.
 func (bm BillManager) recalculateBill(billId string) (models.Bill, error) {
 	bill, err := bm.GetByID(billId)
 	if err != nil {
@@ -317,7 +323,8 @@ func applyBillAmounts(bill *models.Bill) {
 	data.Tax = fromCents(toCents(data.Tax))
 	data.Service = fromCents(toCents(data.Service))
 	data.Discount = fromCents(toCents(math.Abs(data.Discount)))
-	data.Total = fromCents(toCents(data.SubTotal) + toCents(data.Tax) + toCents(data.Service) - toCents(data.Discount))
+	data.Rounding = fromCents(toCents(data.Rounding))
+	data.Total = fromCents(toCents(data.SubTotal) + toCents(data.Tax) + toCents(data.Service) - toCents(data.Discount) + toCents(data.Rounding))
 
 	taxes := distributeOverItems(data.Tax, bill.BillItem)
 	services := distributeOverItems(data.Service, bill.BillItem)
@@ -393,6 +400,40 @@ func distributeCents(total int64, weights []int64) []int64 {
 		shares[order[i]]++
 	}
 	return shares
+}
+
+// splitItemAmount splits an amount of an item over the members assigned to it, by quantity or equally when they have none.
+// The shares are whole cents that add up to the amount, minus the part of any quantity that is not assigned to a member.
+func splitItemAmount(amount float64, item models.BillItem, memberItems []models.BillMemberItem) map[int]float64 {
+	var assigned []models.BillMemberItem
+	for _, mi := range memberItems {
+		if mi.BillItemId == int(item.ID) && mi.DeletedAt == nil {
+			assigned = append(assigned, mi)
+		}
+	}
+	// same as distributeOverItems, always give the same member the same share
+	sort.Slice(assigned, func(a, b int) bool { return assigned[a].BillMemberId < assigned[b].BillMemberId })
+
+	weights := make([]int64, len(assigned))
+	unassignedQty := item.Qty
+	for i, mi := range assigned {
+		if mi.Quantity == nil {
+			weights[i] = 1
+			unassignedQty = 0
+		} else {
+			weights[i] = *mi.Quantity
+			unassignedQty -= *mi.Quantity
+		}
+	}
+	if unassignedQty > 0 {
+		weights = append(weights, unassignedQty)
+	}
+	shares := distributeCents(toCents(amount), weights)
+	memberShares := make(map[int]float64)
+	for i, mi := range assigned {
+		memberShares[mi.BillMemberId] = fromCents(shares[i])
+	}
+	return memberShares
 }
 
 func toCents(amount float64) int64 {
@@ -555,7 +596,7 @@ func (bm BillManager) validateData(bill models.Bill) error {
 	if discountExist && mismatch(totalDiscountItems, toCents(bill.BillData.Discount)) {
 		return fmt.Errorf("%s mismatch between total discount from items (%f) and bill data discount (%f)", errorPrefix, fromCents(totalDiscountItems), bill.BillData.Discount)
 	}
-	calculatedSubTotal := bill.BillData.Total - bill.BillData.Tax - bill.BillData.Service + bill.BillData.Discount
+	calculatedSubTotal := bill.BillData.Total - bill.BillData.Tax - bill.BillData.Service + bill.BillData.Discount - bill.BillData.Rounding
 	if mismatch(toCents(bill.BillData.SubTotal), toCents(calculatedSubTotal)) {
 		return fmt.Errorf("%s bill data sub total (%f) does not match calculated total (%f)",
 			errorPrefix, bill.BillData.SubTotal, calculatedSubTotal)
@@ -570,9 +611,10 @@ func (bm BillManager) FinalizeBill(billId string) error {
 	}
 	// Create a map to track member's owed amounts
 	memberTotal := make(map[int]float64)
+	roundings := distributeOverItems(bill.BillData.Rounding, bill.BillItem)
 
 	// Process each item to calculate member costs
-	for _, item := range bill.BillItem {
+	for i, item := range bill.BillItem {
 		if item.DeletedAt != nil {
 			continue // Skip deleted items
 		}
@@ -587,9 +629,6 @@ func (bm BillManager) FinalizeBill(billId string) error {
 		if len(memberItems) == 0 {
 			return fmt.Errorf("item %s having no member assigned, err: %v", item.Name, err)
 		}
-
-		// Calculate total price of this item including tax and service
-		itemTotalPrice := item.Subtotal + item.Tax + item.Service - item.Discount
 
 		// split per person
 		memberQty := make(map[int]int64)
@@ -609,24 +648,16 @@ func (bm BillManager) FinalizeBill(billId string) error {
 			return fmt.Errorf("item %s has mixed allocation (both explicit and equal split), err: %v", item.Name, err)
 		}
 
-		// Calculate price per quantity unit
-		pricePerUnit := itemTotalPrice / float64(item.Qty)
-
-		// Distribute owed amounts to each member
-		// Split per person
 		for memberId, qty := range memberQty {
 			if qty <= 0 {
 				return fmt.Errorf("item %s has member %d with non-positive quantity %d, err: %v", item.Name, memberId, qty, err)
 			}
-			// Calculate owed amount for this member
-			owed := pricePerUnit * float64(qty)
-			memberTotal[memberId] += owed
 		}
-		// Split equal
-		if len(memberEqualAssigned) > 0 {
-			equalOwed := itemTotalPrice / float64(len(memberEqualAssigned))
-			for memberId := range memberEqualAssigned {
-				memberTotal[memberId] += equalOwed
+
+		// Distribute owed amounts to each member, split the same way as in the summary so both show the same total
+		for _, amount := range []float64{item.Subtotal, item.Tax, item.Service, -item.Discount, roundings[i]} {
+			for memberId, owed := range splitItemAmount(amount, item, memberItems) {
+				memberTotal[memberId] += owed
 			}
 		}
 	}
@@ -682,7 +713,6 @@ func (bm BillManager) loadSummaryMembers(bill models.Bill) []dto.BillSummaryMemb
 func (bm BillManager) loadSummaryItems(bill models.Bill, memberId int64) []dto.BillSummaryItem {
 	var items []dto.BillSummaryItem
 	itemsOwned := make(map[int]int64)
-	memberCountSplitEqual := make(map[int]int)
 	for _, memberItem := range bill.BillMemberItem {
 		if memberItem.BillMemberId == int(memberId) && memberItem.DeletedAt == nil {
 			if memberItem.Quantity != nil {
@@ -691,11 +721,9 @@ func (bm BillManager) loadSummaryItems(bill models.Bill, memberId int64) []dto.B
 				itemsOwned[memberItem.BillItemId] = 0
 			}
 		}
-		if memberItem.Quantity == nil {
-			memberCountSplitEqual[memberItem.BillItemId]++
-		}
 	}
-	for _, item := range bill.BillItem {
+	roundings := distributeOverItems(bill.BillData.Rounding, bill.BillItem)
+	for i, item := range bill.BillItem {
 		if item.DeletedAt != nil {
 			continue // Skip deleted items
 		}
@@ -705,25 +733,16 @@ func (bm BillManager) loadSummaryItems(bill models.Bill, memberId int64) []dto.B
 		}
 		var summaryItem dto.BillSummaryItem
 		summaryItem.Name = item.Name
-		qtyOwned := itemsOwned[int(item.ID)]
-		summaryItem.Qty = qtyOwned
-		if qtyOwned == 0 && memberCountSplitEqual[int(item.ID)] > 0 {
-			summaryItem.Price = item.Subtotal / float64(memberCountSplitEqual[int(item.ID)])
-			summaryItem.Tax = item.Tax / float64(memberCountSplitEqual[int(item.ID)])
-			summaryItem.Service = item.Service / float64(memberCountSplitEqual[int(item.ID)])
-			summaryItem.Discount = item.Discount / float64(memberCountSplitEqual[int(item.ID)])
-			summaryItem.Total = summaryItem.Price + summaryItem.Tax + summaryItem.Service - summaryItem.Discount
-		} else {
-			perUnitPrice := item.Subtotal / float64(item.Qty)
-			perUnitTax := item.Tax / float64(item.Qty)
-			perUnitService := item.Service / float64(item.Qty)
-			perUnitDiscount := item.Discount / float64(item.Qty)
-			summaryItem.Price = perUnitPrice * float64(qtyOwned)
-			summaryItem.Tax = perUnitTax * float64(qtyOwned)
-			summaryItem.Service = perUnitService * float64(qtyOwned)
-			summaryItem.Discount = perUnitDiscount * float64(qtyOwned)
-			summaryItem.Total = summaryItem.Price + summaryItem.Tax + summaryItem.Service - summaryItem.Discount
+		summaryItem.Qty = itemsOwned[int(item.ID)]
+		memberShare := func(amount float64) float64 {
+			return splitItemAmount(amount, item, bill.BillMemberItem)[int(memberId)]
 		}
+		summaryItem.Price = memberShare(item.Subtotal)
+		summaryItem.Tax = memberShare(item.Tax)
+		summaryItem.Service = memberShare(item.Service)
+		summaryItem.Discount = 0 - memberShare(-item.Discount) // not -memberShare, that turns 0 into -0
+		summaryItem.Rounding = memberShare(roundings[i])
+		summaryItem.Total = fromCents(toCents(summaryItem.Price + summaryItem.Tax + summaryItem.Service - summaryItem.Discount + summaryItem.Rounding))
 		items = append(items, summaryItem)
 	}
 	return items

@@ -56,6 +56,7 @@ type ExtractedBillData struct {
 	Tax       float64         `json:"Tax amount"`
 	Service   float64         `json:"Service charge amount"`
 	Discount  float64         `json:"Discount amount"`
+	Rounding  float64         `json:"Rounding amount"`
 	Total     float64         `json:"Total amount"`
 }
 
@@ -97,6 +98,7 @@ func (gh GeminiHelper) ExtractBillData(file *multipart.FileHeader) (ExtractedBil
 	- Tax amount
 	- Service charge amount
 	- Discount amount
+	- Rounding amount (negative if it lowers the total)
 	- Total amount
 	
 	Ensure numeric values are floats/integers. If a field is missing, use 0 or empty string. Return strictly JSON.`

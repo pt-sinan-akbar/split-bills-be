@@ -177,21 +177,22 @@ func (bc BillController) UploadImage(c *gin.Context) {
 
 func (bc BillController) DynamicUpdateData(c *gin.Context) {
 	var req struct {
-		Tax     float64 `json:"tax"`
-		Service float64 `json:"service"`
+		Tax      float64  `json:"tax"`
+		Service  float64  `json:"service"`
+		Rounding *float64 `json:"rounding"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, helpers.ErrResponse{Message: err.Error()})
 		return
 	}
 	billId := c.Param("id")
-	// deny request with negative values
+	// deny request with negative values, except for rounding as it can go down
 	if req.Tax < 0 || req.Service < 0 {
 		c.JSON(http.StatusBadRequest, helpers.ErrResponse{Message: "no negative values, ok?"})
 		return
 	}
-	// update tax/service, btw these can be zero so no validation
-	updatedBill, err := bc.BM.DynamicUpdateData(billId, req.Tax, req.Service)
+	// update tax/service/rounding, btw these can be zero so no validation
+	updatedBill, err := bc.BM.DynamicUpdateData(billId, req.Tax, req.Service, req.Rounding)
 	if err != nil {
 		if err.Error() == "failed to update data: no changes" {
 			c.JSON(http.StatusAccepted, gin.H{"message": "no changes detected"})

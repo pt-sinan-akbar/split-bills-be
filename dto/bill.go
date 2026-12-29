@@ -29,5 +29,6 @@ type BillSummaryItem struct {
 	Tax      float64 `json:"tax"`
 	Service  float64 `json:"service"`
 	Discount float64 `json:"discount"`
+	Rounding float64 `json:"rounding"`
 	Total    float64 `json:"total"`
 }
