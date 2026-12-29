@@ -1,5 +1,8 @@
 when:
   - event: [push, manual]
+    # Flux elects the newest tag numerically, so only default-branch builds may
+    # publish - a feature-branch image would otherwise win that election and deploy.
+    branch: ${CI_REPO_DEFAULT_BRANCH}
 
 steps:
   - name: publish
@@ -10,7 +13,12 @@ steps:
       repo: ghcr.io/pt-sinan-akbar/split-bills-be
       dockerfile: Dockerfile
       platforms: linux/amd64
-      tags: ${CI_COMMIT_SHA:0:7}
+      tags:
+        # <sha> stays for humans and for rollback; the second tag is what Flux sorts on
+        # (ImagePolicy, numerical order over the leading unix timestamp - a bare 7-char
+        # hex sha has no meaningful ordering, which is why this tag had to be added).
+        - ${CI_COMMIT_SHA:0:7}
+        - ${CI_PIPELINE_CREATED}-${CI_COMMIT_SHA:0:7}
       cache_images:
         - ghcr.io/pt-sinan-akbar/split-bills-be:cache
       username:
