@@ -3,6 +3,7 @@ package controllers
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/pt-sinan-akbar/helpers"
@@ -394,23 +395,16 @@ func (bc BillController) GetBillSummary(c *gin.Context) {
 // ExtractBillData godoc
 //
 //	@Summary		Extract bill data from image
-//	@Description	Upload an image, extract data using Gemini, and create a bill
+//	@Description	Upload an image, extract data using Gemini, and create a bill named after the store
 //	@Tags			bills
 //	@Accept			multipart/form-data
 //	@Produce		json
-//	@Param			name	formData	string	true	"Bill Name"
 //	@Param			image	formData	file	true	"Bill Image"
 //	@Success		200		{object}	models.Bill
 //	@Failure		400		{object}	helpers.ErrResponse
 //	@Failure		500		{object}	helpers.ErrResponse
 //	@Router			/bills/extract-bill-data [post]
 func (bc BillController) ExtractBillData(c *gin.Context) {
-	name := c.PostForm("name")
-	if name == "" {
-		c.JSON(http.StatusBadRequest, helpers.ErrResponse{Message: "name is required"})
-		return
-	}
-
 	image, err := c.FormFile("image")
 	if err != nil {
 		c.JSON(http.StatusBadRequest, helpers.ErrResponse{Message: "image is required"})
@@ -424,8 +418,15 @@ func (bc BillController) ExtractBillData(c *gin.Context) {
 		return
 	}
 
+	storeName := normalizeStoreName(extractedData.StoreName)
+	billName := storeName
+	if billName == "" {
+		billName = "Scanned bill"
+	}
+
 	bill := bc.BM.NewScannedBill(extractedData)
-	bill.Name = name
+	bill.Name = billName
+	bill.BillData.StoreName = storeName
 	bill.RawImage = &image.Filename
 
 	// Create bill in DB
@@ -442,4 +443,13 @@ func (bc BillController) ExtractBillData(c *gin.Context) {
 	// }
 
 	c.JSON(http.StatusOK, createdBill)
+}
+
+// normalizeStoreName trims the store name and cuts it to the 50 characters that fit in the database
+func normalizeStoreName(storeName string) string {
+	runes := []rune(strings.TrimSpace(storeName))
+	if len(runes) > 50 {
+		runes = runes[:50]
+	}
+	return strings.TrimSpace(string(runes))
 }
