@@ -11,6 +11,7 @@ type BillData struct {
 	Discount  float64    `gorm:"type:decimal(10,2)" json:"discount"`
 	Tax       float64    `gorm:"type:decimal(10,2)" json:"tax"`
 	Service   float64    `gorm:"type:decimal(10,2)" json:"service"`
+	Rounding  float64    `gorm:"type:decimal(10,2);not null;default:0" json:"rounding"`
 	Total     float64    `gorm:"type:decimal(10,2)" json:"total"`
 	Misc      string     `gorm:"type:varchar(50)" json:"misc"`
 	CreatedAt time.Time  `gorm:"type:timestamp" json:"created_at,omitempty"`

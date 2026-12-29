@@ -58,6 +58,8 @@ definitions:
         type: integer
       misc:
         type: string
+      rounding:
+        type: number
       service:
         type: number
       store_name:
