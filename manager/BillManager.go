@@ -30,15 +30,20 @@ func NewBillManager(DB *gorm.DB, BIM *BillItemManager, BDM *BillDataManager, BMI
 
 // CRUD
 
+// inOrder loads the items or members of a bill in a fixed order, as Postgres returns them in any order after an update.
+func inOrder(db *gorm.DB) *gorm.DB {
+	return db.Where("deleted_at IS NULL").Order("id")
+}
+
 func (bm BillManager) GetAll() ([]models.Bill, error) {
 	var obj []models.Bill
-	result := bm.DB.Where("deleted_at IS NULL").Preload("BillData").Preload("BillOwner").Preload("BillItem", "deleted_at IS NULL").Preload("BillMember", "deleted_at IS NULL").Preload("BillMemberItem", "deleted_at IS NULL").Find(&obj)
+	result := bm.DB.Where("deleted_at IS NULL").Preload("BillData").Preload("BillOwner").Preload("BillItem", inOrder).Preload("BillMember", inOrder).Preload("BillMemberItem", "deleted_at IS NULL").Find(&obj)
 	return obj, result.Error
 }
 
 func (bm BillManager) GetByID(id string) (models.Bill, error) {
 	var obj models.Bill
-	result := bm.DB.Where("id = ? AND deleted_at IS NULL", id).Preload("BillData").Preload("BillOwner").Preload("BillItem", "deleted_at IS NULL").Preload("BillMember", "deleted_at IS NULL").Preload("BillMemberItem", "deleted_at IS NULL").First(&obj)
+	result := bm.DB.Where("id = ? AND deleted_at IS NULL", id).Preload("BillData").Preload("BillOwner").Preload("BillItem", inOrder).Preload("BillMember", inOrder).Preload("BillMemberItem", "deleted_at IS NULL").First(&obj)
 	return obj, result.Error
 }
 
@@ -347,7 +352,7 @@ func itemsSubtotal(items []models.BillItem) float64 {
 // distributeOverItems splits a bill level amount over the items in proportion to their subtotal.
 // The shares are in the order of the items and always add up to the amount.
 func distributeOverItems(amount float64, items []models.BillItem) []float64 {
-	// items come from the database in no particular order, so go by ID to always give the same item the same share
+	// go by ID whatever the order of the items is, to always give the same item the same share
 	order := make([]int, len(items))
 	for i := range order {
 		order[i] = i
