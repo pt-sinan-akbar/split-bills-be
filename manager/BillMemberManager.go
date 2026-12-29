@@ -66,12 +66,19 @@ func (bmm BillMemberManager) EditAsync(id int, obj models.BillMember) (models.Bi
 		return models.BillMember{}, err
 	}
 
-	if err := tx.Model(&oldObj).Updates(map[string]interface{}{
-		"bill_id":    obj.BillId,
+	updateData := map[string]interface{}{
 		"name":       obj.Name,
-		"price_owe":  obj.PriceOwe,
 		"updated_at": time.Now(),
-	}).Error; err != nil {
+	}
+	// keep the existing values when not given, a rename only sends the name
+	if obj.BillId != "" {
+		updateData["bill_id"] = obj.BillId
+	}
+	if obj.PriceOwe != nil {
+		updateData["price_owe"] = obj.PriceOwe
+	}
+
+	if err := tx.Model(&oldObj).Updates(updateData).Error; err != nil {
 		tx.Rollback()
 		return models.BillMember{}, err
 	}
