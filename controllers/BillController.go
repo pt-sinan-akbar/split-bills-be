@@ -424,27 +424,9 @@ func (bc BillController) ExtractBillData(c *gin.Context) {
 		return
 	}
 
-	bill := models.Bill{
-		Name:     name,
-		RawImage: &image.Filename,
-		BillData: &models.BillData{
-			StoreName: extractedData.StoreName,
-			SubTotal:  extractedData.Subtotal,
-			Tax:       extractedData.Tax,
-			Service:   extractedData.Service,
-			Discount:  extractedData.Discount,
-			Total:     extractedData.Total,
-		},
-	}
-
-	for _, item := range extractedData.Items {
-		bill.BillItem = append(bill.BillItem, models.BillItem{
-			Name:     item.Name,
-			Qty:      item.Qty,
-			Price:    item.Price,
-			Subtotal: item.Subtotal,
-		})
-	}
+	bill := bc.BM.NewScannedBill(extractedData)
+	bill.Name = name
+	bill.RawImage = &image.Filename
 
 	// Create bill in DB
 	createdBill, err := bc.BM.CreateAsync(bill)

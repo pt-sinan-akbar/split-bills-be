@@ -184,6 +184,38 @@ func (bm BillManager) UploadBill(image *multipart.FileHeader) error {
 	return nil
 }
 
+// NewScannedBill builds a bill, not saved yet, from the data read from a receipt. The items win over the subtotal and
+// total on the receipt, as those are what the members end up paying for.
+func (bm BillManager) NewScannedBill(data helpers.ExtractedBillData) models.Bill {
+	bill := models.Bill{
+		BillData: &models.BillData{
+			StoreName: data.StoreName,
+			Tax:       data.Tax,
+			Service:   data.Service,
+			Discount:  data.Discount,
+		},
+	}
+	for _, item := range data.Items {
+		qty := item.Qty
+		if qty <= 0 {
+			qty = 1
+		}
+		price := item.Price
+		if price == 0 {
+			price = item.Subtotal / float64(qty)
+		}
+		price = fromCents(toCents(price))
+		bill.BillItem = append(bill.BillItem, models.BillItem{
+			Name:     item.Name,
+			Qty:      qty,
+			Price:    price,
+			Subtotal: fromCents(toCents(price * float64(qty))),
+		})
+	}
+	applyBillAmounts(&bill)
+	return bill
+}
+
 // TODO: these dynamic shits isn't atomic, one failed operation will cause corrupted data
 // TODO: also updated data can be not re-fetched if using pointer, the engineer is skill issue
 
@@ -245,7 +277,7 @@ func (bm BillManager) DynamicDeleteItem(billId string, itemId int) (models.Bill,
 }
 
 // recalculateBill must be called after the items of a bill changed. Tax and service keep their rate, or their
-// amount when there is no subtotal to derive a rate from.
+// amount when there is no subtotal to derive a rate from. Discount always keeps its amount.
 func (bm BillManager) recalculateBill(billId string) (models.Bill, error) {
 	bill, err := bm.GetByID(billId)
 	if err != nil {
@@ -260,7 +292,7 @@ func (bm BillManager) recalculateBill(billId string) (models.Bill, error) {
 	return bm.saveBillAmounts(bill)
 }
 
-// saveBillAmounts recalculates the amounts of the bill and its items from the bill's tax and service, then saves them.
+// saveBillAmounts recalculates the amounts of the bill and its items from the bill level amounts, then saves them.
 func (bm BillManager) saveBillAmounts(bill models.Bill) (models.Bill, error) {
 	applyBillAmounts(&bill)
 	if err := bm.BDM.EditAsync(int(bill.BillData.ID), bill.BillData); err != nil {
@@ -278,19 +310,22 @@ func (bm BillManager) saveBillAmounts(bill models.Bill) (models.Bill, error) {
 	return updatedBill, nil
 }
 
-// applyBillAmounts sets the bill's subtotal and total, and splits its tax and service over the items.
+// applyBillAmounts sets the bill's subtotal and total, and splits its tax, service and discount over the items.
 func applyBillAmounts(bill *models.Bill) {
 	data := bill.BillData
 	data.SubTotal = itemsSubtotal(bill.BillItem)
 	data.Tax = fromCents(toCents(data.Tax))
 	data.Service = fromCents(toCents(data.Service))
-	data.Total = fromCents(toCents(data.SubTotal) + toCents(data.Tax) + toCents(data.Service))
+	data.Discount = fromCents(toCents(math.Abs(data.Discount)))
+	data.Total = fromCents(toCents(data.SubTotal) + toCents(data.Tax) + toCents(data.Service) - toCents(data.Discount))
 
 	taxes := distributeOverItems(data.Tax, bill.BillItem)
 	services := distributeOverItems(data.Service, bill.BillItem)
+	discounts := distributeOverItems(data.Discount, bill.BillItem)
 	for i := range bill.BillItem {
 		bill.BillItem[i].Tax = taxes[i]
 		bill.BillItem[i].Service = services[i]
+		bill.BillItem[i].Discount = discounts[i]
 	}
 }
 
@@ -499,10 +534,12 @@ func (bm BillManager) validateData(bill models.Bill) error {
 	errorPrefix := "data issues: "
 	taxExist := bill.BillData.Tax != 0
 	serviceExist := bill.BillData.Service != 0
-	var totalTaxItems, totalServiceItems int64
+	discountExist := bill.BillData.Discount != 0
+	var totalTaxItems, totalServiceItems, totalDiscountItems int64
 	for _, item := range bill.BillItem {
 		totalTaxItems += toCents(item.Tax)
 		totalServiceItems += toCents(item.Service)
+		totalDiscountItems += toCents(item.Discount)
 	}
 	// bills saved before the shares were made to add up can be off by the rounding of each item
 	tolerance := int64(len(bill.BillItem))
@@ -515,7 +552,10 @@ func (bm BillManager) validateData(bill models.Bill) error {
 	if serviceExist && mismatch(totalServiceItems, toCents(bill.BillData.Service)) {
 		return fmt.Errorf("%s mismatch between total service from items (%f) and bill data service (%f)", errorPrefix, fromCents(totalServiceItems), bill.BillData.Service)
 	}
-	calculatedSubTotal := bill.BillData.Total - bill.BillData.Tax - bill.BillData.Service - bill.BillData.Discount
+	if discountExist && mismatch(totalDiscountItems, toCents(bill.BillData.Discount)) {
+		return fmt.Errorf("%s mismatch between total discount from items (%f) and bill data discount (%f)", errorPrefix, fromCents(totalDiscountItems), bill.BillData.Discount)
+	}
+	calculatedSubTotal := bill.BillData.Total - bill.BillData.Tax - bill.BillData.Service + bill.BillData.Discount
 	if mismatch(toCents(bill.BillData.SubTotal), toCents(calculatedSubTotal)) {
 		return fmt.Errorf("%s bill data sub total (%f) does not match calculated total (%f)",
 			errorPrefix, bill.BillData.SubTotal, calculatedSubTotal)
