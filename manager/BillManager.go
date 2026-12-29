@@ -445,10 +445,10 @@ func (bm BillManager) validateData(bill models.Bill) error {
 	return nil
 }
 
-func (bm BillManager) FinalizeBill(billId string) error {
+func (bm BillManager) FinalizeBill(billId string) (models.Bill, error) {
 	bill, err := bm.GetByID(billId)
 	if err != nil {
-		return fmt.Errorf("failed to get bill: %v", err)
+		return models.Bill{}, fmt.Errorf("failed to get bill: %v", err)
 	}
 	// Create a map to track member's owed amounts
 	memberTotal := make(map[int]float64)
@@ -467,7 +467,7 @@ func (bm BillManager) FinalizeBill(billId string) error {
 		}
 
 		if len(memberItems) == 0 {
-			return fmt.Errorf("item %s having no member assigned, err: %v", item.Name, err)
+			return models.Bill{}, fmt.Errorf("item %s having no member assigned, err: %v", item.Name, err)
 		}
 
 		// Calculate total price of this item including tax and service
@@ -488,7 +488,7 @@ func (bm BillManager) FinalizeBill(billId string) error {
 
 		// if both explicit and null quantities exist, reject
 		if len(memberQty) > 0 && len(memberEqualAssigned) > 0 {
-			return fmt.Errorf("item %s has mixed allocation (both explicit and equal split), err: %v", item.Name, err)
+			return models.Bill{}, fmt.Errorf("item %s has mixed allocation (both explicit and equal split), err: %v", item.Name, err)
 		}
 
 		// Calculate price per quantity unit
@@ -498,7 +498,7 @@ func (bm BillManager) FinalizeBill(billId string) error {
 		// Split per person
 		for memberId, qty := range memberQty {
 			if qty <= 0 {
-				return fmt.Errorf("item %s has member %d with non-positive quantity %d, err: %v", item.Name, memberId, qty, err)
+				return models.Bill{}, fmt.Errorf("item %s has member %d with non-positive quantity %d, err: %v", item.Name, memberId, qty, err)
 			}
 			// Calculate owed amount for this member
 			owed := pricePerUnit * float64(qty)
@@ -523,11 +523,15 @@ func (bm BillManager) FinalizeBill(billId string) error {
 		owed := memberTotal[memberID]
 		member.PriceOwe = &owed
 		if _, err := bm.BMM.EditAsync(memberID, member); err != nil {
-			return fmt.Errorf("failed to update member %d: %v", memberID, err)
+			return models.Bill{}, fmt.Errorf("failed to update member %d: %v", memberID, err)
 		}
 	}
 
-	return nil
+	finalizedBill, err := bm.GetByID(billId)
+	if err != nil {
+		return models.Bill{}, fmt.Errorf("failed to get finalized bill: %v", err)
+	}
+	return finalizedBill, nil
 }
 
 func (bm BillManager) GetBillSummary(billId string) (dto.BillSummary, error) {
