@@ -369,12 +369,12 @@ func (bc BillController) FinalizeBill(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, helpers.ErrResponse{Message: "bill id is required"})
 		return
 	}
-	err := bc.BM.FinalizeBill(billId)
+	bill, err := bc.BM.FinalizeBill(billId)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, helpers.ErrResponse{Message: err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "bill finalized successfully"})
+	c.JSON(http.StatusOK, bill)
 }
 
 func (bc BillController) GetBillSummary(c *gin.Context) {
