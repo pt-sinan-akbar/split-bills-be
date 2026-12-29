@@ -28,6 +28,7 @@ func (brc *BillRouterController) BillRouter(rg *gin.RouterGroup) {
 			dynamicGroup := existingBillGroup.Group("/dynamic")
 			{
 				dynamicGroup.PUT("/data", brc.billController.DynamicUpdateData)
+				dynamicGroup.PUT("/order", brc.billController.DynamicUpdateOrder)
 				dynamicGroup.POST("/item", brc.billController.DynamicCreateItem)
 				dynamicGroup.PUT("/item/:item_id", brc.billController.DynamicUpdateItem)
 				dynamicGroup.DELETE("/item/:item_id", brc.billController.DynamicDeleteItem)

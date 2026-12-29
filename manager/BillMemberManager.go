@@ -27,6 +27,11 @@ func (bmm BillMemberManager) GetByID(id int) (models.BillMember, error) {
 }
 
 func (bmm BillMemberManager) CreateAsync(obj models.BillMember) (models.BillMember, error) {
+	position, err := nextPosition(bmm.DB, &models.BillMember{}, obj.BillId)
+	if err != nil {
+		return models.BillMember{}, err
+	}
+	obj.Position = position
 	result := bmm.DB.Create(&obj)
 	return obj, result.Error
 }

@@ -13,6 +13,7 @@ type BillItem struct {
 	Tax       float64    `gorm:"type:decimal(10,2)" json:"tax"`
 	Service   float64    `gorm:"type:decimal(10,2)" json:"service"`
 	Discount  float64    `gorm:"type:decimal(10,2)" json:"discount"`
+	Position  int64      `gorm:"type:int;not null;default:0" json:"position"`
 	CreatedAt time.Time  `gorm:"type:timestamp" json:"created_at,omitempty"`
 	UpdatedAt time.Time  `gorm:"type:timestamp" json:"updated_at"`
 	DeletedAt *time.Time `gorm:"type:timestamp" json:"-"`
