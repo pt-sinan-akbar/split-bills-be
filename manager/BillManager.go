@@ -7,7 +7,10 @@ import (
 	"github.com/pt-sinan-akbar/models"
 	"gorm.io/gorm"
 	"io"
+	"math"
+	"math/big"
 	"mime/multipart"
+	"sort"
 	"strings"
 	"time"
 )
@@ -185,33 +188,21 @@ func (bm BillManager) UploadBill(image *multipart.FileHeader) error {
 // TODO: also updated data can be not re-fetched if using pointer, the engineer is skill issue
 
 func (bm BillManager) DynamicUpdateItem(billId string, itemId int, name string, price float64, quantity int) (models.Bill, error) {
-	bill, err := bm.GetByID(billId)
-	if err != nil {
+	if _, err := bm.GetByID(billId); err != nil {
 		return models.Bill{}, fmt.Errorf("failed to get bill: %v", err)
 	}
 	isOnlyNameChanged, err := bm.BIM.DynamicUpdateItem(itemId, name, price, quantity)
 	if err != nil {
 		return models.Bill{}, fmt.Errorf("failed to update item: %v", err)
 	}
-	if !isOnlyNameChanged {
-		itemsSubtotal := 0.0
-		for _, item := range bill.BillItem {
-			if item.ID == int64(itemId) {
-				itemsSubtotal += price * float64(quantity)
-			} else {
-				itemsSubtotal += item.Subtotal
-			}
-		}
-		err = bm.BDM.DynamicUpdateRecalculateData(bill.BillData, itemsSubtotal)
+	if isOnlyNameChanged {
+		updatedBill, err := bm.GetByID(billId)
 		if err != nil {
-			return models.Bill{}, fmt.Errorf("failed to update data: %v", err)
+			return models.Bill{}, fmt.Errorf("failed to get updated bill: %v", err)
 		}
+		return updatedBill, nil
 	}
-	updatedBill, err := bm.GetByID(billId)
-	if err != nil {
-		return models.Bill{}, fmt.Errorf("failed to get updated bill: %v", err)
-	}
-	return updatedBill, nil
+	return bm.recalculateBill(billId)
 }
 
 func (bm BillManager) DynamicUpdateData(id string, tax float64, service float64) (models.Bill, error) {
@@ -219,51 +210,26 @@ func (bm BillManager) DynamicUpdateData(id string, tax float64, service float64)
 	if err != nil {
 		return models.Bill{}, fmt.Errorf("failed to get bill: %v", err)
 	}
-	taxPercent, servicePercent, err := bm.BDM.DynamicUpdateData(bill.BillData, tax, service)
-	if err != nil {
-		return models.Bill{}, fmt.Errorf("failed to update data: %v", err)
+	if toCents(bill.BillData.Tax) == toCents(tax) && toCents(bill.BillData.Service) == toCents(service) {
+		return models.Bill{}, fmt.Errorf("failed to update data: no changes")
 	}
-	for _, item := range bill.BillItem {
-		err = bm.BIM.DynamicUpdateRecalculateItem(item, taxPercent, servicePercent)
-		if err != nil {
-			return models.Bill{}, fmt.Errorf("failed to update item: %v", err)
-		}
-	}
-	updatedBill, err := bm.GetByID(id)
-	if err != nil {
-		return models.Bill{}, fmt.Errorf("failed to get updated bill: %v", err)
-	}
-	return updatedBill, nil
+	bill.BillData.Tax = tax
+	bill.BillData.Service = service
+	return bm.saveBillAmounts(bill)
 }
 
 func (bm BillManager) DynamicCreateItem(billId string, name string, price float64, quantity int) (models.Bill, error) {
-	bill, err := bm.GetByID(billId)
-	if err != nil {
+	if _, err := bm.GetByID(billId); err != nil {
 		return models.Bill{}, fmt.Errorf("failed to get bill: %v", err)
 	}
-	taxPercent, servicePercent := bm.BDM.GetBillRates(bill.BillData)
-	item, err := bm.BIM.DynamicCreate(billId, name, price, quantity, taxPercent, servicePercent)
-	if err != nil {
+	if err := bm.BIM.DynamicCreate(billId, name, price, quantity); err != nil {
 		return models.Bill{}, fmt.Errorf("failed to create item: %v", err)
 	}
-	itemsSubtotal := 0.0
-	for _, item := range bill.BillItem {
-		itemsSubtotal += item.Subtotal
-	}
-	itemsSubtotal += item.Subtotal
-	err = bm.BDM.DynamicUpdateRecalculateData(bill.BillData, itemsSubtotal)
-	if err != nil {
-		return models.Bill{}, fmt.Errorf("failed to update data: %v", err)
-	}
-	updatedBill, err := bm.GetByID(billId)
-	if err != nil {
-		return models.Bill{}, fmt.Errorf("failed to get updated bill: %v", err)
-	}
-	return updatedBill, nil
+	return bm.recalculateBill(billId)
 }
 
 func (bm BillManager) DynamicDeleteItem(billId string, itemId int) (models.Bill, error) {
-	bill, err := bm.GetByID(billId)
+	_, err := bm.GetByID(billId)
 	if err != nil {
 		return models.Bill{}, fmt.Errorf("failed to get bill: %v", err)
 	}
@@ -275,21 +241,131 @@ func (bm BillManager) DynamicDeleteItem(billId string, itemId int) (models.Bill,
 	if err != nil {
 		return models.Bill{}, fmt.Errorf("failed to delete member items: %v", err)
 	}
-	itemsSubtotal := 0.0
-	for _, item := range bill.BillItem {
-		if item.ID != int64(itemId) {
-			itemsSubtotal += item.Subtotal
-		}
-	}
-	err = bm.BDM.DynamicUpdateRecalculateData(bill.BillData, itemsSubtotal)
+	return bm.recalculateBill(billId)
+}
+
+// recalculateBill must be called after the items of a bill changed. Tax and service keep their rate, or their
+// amount when there is no subtotal to derive a rate from.
+func (bm BillManager) recalculateBill(billId string) (models.Bill, error) {
+	bill, err := bm.GetByID(billId)
 	if err != nil {
+		return models.Bill{}, fmt.Errorf("failed to get bill: %v", err)
+	}
+	oldSubtotal := bill.BillData.SubTotal
+	newSubtotal := itemsSubtotal(bill.BillItem)
+	if oldSubtotal > 0 && newSubtotal > 0 {
+		bill.BillData.Tax *= newSubtotal / oldSubtotal
+		bill.BillData.Service *= newSubtotal / oldSubtotal
+	}
+	return bm.saveBillAmounts(bill)
+}
+
+// saveBillAmounts recalculates the amounts of the bill and its items from the bill's tax and service, then saves them.
+func (bm BillManager) saveBillAmounts(bill models.Bill) (models.Bill, error) {
+	applyBillAmounts(&bill)
+	if err := bm.BDM.EditAsync(int(bill.BillData.ID), bill.BillData); err != nil {
 		return models.Bill{}, fmt.Errorf("failed to update data: %v", err)
 	}
-	updatedBill, err := bm.GetByID(billId)
+	for _, item := range bill.BillItem {
+		if err := bm.BIM.EditAsync(int(item.ID), item); err != nil {
+			return models.Bill{}, fmt.Errorf("failed to update item: %v", err)
+		}
+	}
+	updatedBill, err := bm.GetByID(bill.ID)
 	if err != nil {
 		return models.Bill{}, fmt.Errorf("failed to get updated bill: %v", err)
 	}
 	return updatedBill, nil
+}
+
+// applyBillAmounts sets the bill's subtotal and total, and splits its tax and service over the items.
+func applyBillAmounts(bill *models.Bill) {
+	data := bill.BillData
+	data.SubTotal = itemsSubtotal(bill.BillItem)
+	data.Tax = fromCents(toCents(data.Tax))
+	data.Service = fromCents(toCents(data.Service))
+	data.Total = fromCents(toCents(data.SubTotal) + toCents(data.Tax) + toCents(data.Service))
+
+	taxes := distributeOverItems(data.Tax, bill.BillItem)
+	services := distributeOverItems(data.Service, bill.BillItem)
+	for i := range bill.BillItem {
+		bill.BillItem[i].Tax = taxes[i]
+		bill.BillItem[i].Service = services[i]
+	}
+}
+
+func itemsSubtotal(items []models.BillItem) float64 {
+	var subtotal int64
+	for _, item := range items {
+		subtotal += toCents(item.Subtotal)
+	}
+	return fromCents(subtotal)
+}
+
+// distributeOverItems splits a bill level amount over the items in proportion to their subtotal.
+// The shares are in the order of the items and always add up to the amount.
+func distributeOverItems(amount float64, items []models.BillItem) []float64 {
+	// items come from the database in no particular order, so go by ID to always give the same item the same share
+	order := make([]int, len(items))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(a, b int) bool { return items[order[a]].ID < items[order[b]].ID })
+
+	weights := make([]int64, len(items))
+	for i, index := range order {
+		weights[i] = toCents(items[index].Subtotal)
+	}
+	shares := make([]float64, len(items))
+	for i, share := range distributeCents(toCents(amount), weights) {
+		shares[order[i]] = fromCents(share)
+	}
+	return shares
+}
+
+// distributeCents splits total in proportion to the weights using the largest remainder method, so the shares always
+// add up to total. Total may be negative. It is split evenly when the weights add up to nothing.
+func distributeCents(total int64, weights []int64) []int64 {
+	if len(weights) == 0 {
+		return nil
+	}
+	var weightSum int64
+	for _, weight := range weights {
+		weightSum += weight
+	}
+	if weightSum <= 0 {
+		even := make([]int64, len(weights))
+		for i := range even {
+			even[i] = 1
+		}
+		weights = even
+		weightSum = int64(len(weights))
+	}
+
+	shares := make([]int64, len(weights))
+	remainders := make([]int64, len(weights))
+	order := make([]int, len(weights))
+	left := total
+	for i, weight := range weights {
+		// big.Int because total * weight can overflow int64, DivMod rounds down so the remainder is never negative
+		share, remainder := new(big.Int), new(big.Int)
+		share.Mul(big.NewInt(total), big.NewInt(weight)).DivMod(share, big.NewInt(weightSum), remainder)
+		shares[i], remainders[i], order[i] = share.Int64(), remainder.Int64(), i
+		left -= shares[i]
+	}
+	sort.SliceStable(order, func(a, b int) bool { return remainders[order[a]] > remainders[order[b]] })
+	for i := int64(0); i < left; i++ {
+		shares[order[i]]++
+	}
+	return shares
+}
+
+func toCents(amount float64) int64 {
+	return int64(math.Round(amount * 100))
+}
+
+func fromCents(cents int64) float64 {
+	return float64(cents) / 100
 }
 
 func (bm BillManager) DynamicDeleteMember(billId string, memberId int) error {
@@ -423,24 +499,26 @@ func (bm BillManager) validateData(bill models.Bill) error {
 	errorPrefix := "data issues: "
 	taxExist := bill.BillData.Tax != 0
 	serviceExist := bill.BillData.Service != 0
-	totalTaxItems, totalServiceItems := 0.0, 0.0
+	var totalTaxItems, totalServiceItems int64
 	for _, item := range bill.BillItem {
-		if taxExist && item.Tax != 0 {
-			totalTaxItems += item.Tax
-		}
-		if serviceExist && item.Service != 0 {
-			totalServiceItems += item.Service
-		}
+		totalTaxItems += toCents(item.Tax)
+		totalServiceItems += toCents(item.Service)
 	}
-	if taxExist && totalTaxItems != bill.BillData.Tax {
-		return fmt.Errorf("%s mismatch between total tax from items (%f) and bill data tax (%f)", errorPrefix, totalTaxItems, bill.BillData.Tax)
+	// bills saved before the shares were made to add up can be off by the rounding of each item
+	tolerance := int64(len(bill.BillItem))
+	mismatch := func(a int64, b int64) bool {
+		return a-b > tolerance || b-a > tolerance
 	}
-	if serviceExist && totalServiceItems != bill.BillData.Service {
-		return fmt.Errorf("%s mismatch between total service from items (%f) and bill data service (%f)", errorPrefix, totalServiceItems, bill.BillData.Service)
+	if taxExist && mismatch(totalTaxItems, toCents(bill.BillData.Tax)) {
+		return fmt.Errorf("%s mismatch between total tax from items (%f) and bill data tax (%f)", errorPrefix, fromCents(totalTaxItems), bill.BillData.Tax)
 	}
-	if bill.BillData.SubTotal != bill.BillData.Total-bill.BillData.Tax-bill.BillData.Service-bill.BillData.Discount {
+	if serviceExist && mismatch(totalServiceItems, toCents(bill.BillData.Service)) {
+		return fmt.Errorf("%s mismatch between total service from items (%f) and bill data service (%f)", errorPrefix, fromCents(totalServiceItems), bill.BillData.Service)
+	}
+	calculatedSubTotal := bill.BillData.Total - bill.BillData.Tax - bill.BillData.Service - bill.BillData.Discount
+	if mismatch(toCents(bill.BillData.SubTotal), toCents(calculatedSubTotal)) {
 		return fmt.Errorf("%s bill data sub total (%f) does not match calculated total (%f)",
-			errorPrefix, bill.BillData.SubTotal, bill.BillData.Total-bill.BillData.Tax-bill.BillData.Service-bill.BillData.Discount)
+			errorPrefix, bill.BillData.SubTotal, calculatedSubTotal)
 	}
 	return nil
 }
