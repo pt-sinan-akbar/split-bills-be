@@ -1328,6 +1328,9 @@
                 "name": {
                     "type": "string"
                 },
+                "position": {
+                    "type": "integer"
+                },
                 "price": {
                     "type": "number"
                 },
@@ -1373,6 +1376,9 @@
                 },
                 "name": {
                     "type": "string"
+                },
+                "position": {
+                    "type": "integer"
                 },
                 "price_owe": {
                     "type": "number"

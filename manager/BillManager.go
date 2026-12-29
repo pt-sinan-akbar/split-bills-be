@@ -1,15 +1,18 @@
 package manager
 
 import (
+	"errors"
 	"fmt"
 	"github.com/pt-sinan-akbar/dto"
 	"github.com/pt-sinan-akbar/helpers"
 	"github.com/pt-sinan-akbar/models"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"io"
 	"math"
 	"math/big"
 	"mime/multipart"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -32,7 +35,14 @@ func NewBillManager(DB *gorm.DB, BIM *BillItemManager, BDM *BillDataManager, BMI
 
 // inOrder loads the items or members of a bill in a fixed order, as Postgres returns them in any order after an update.
 func inOrder(db *gorm.DB) *gorm.DB {
-	return db.Where("deleted_at IS NULL").Order("id")
+	return db.Where("deleted_at IS NULL").Order("position, id")
+}
+
+// nextPosition returns the position that puts a new item or member, whichever the model is, last in the bill.
+func nextPosition(db *gorm.DB, model interface{}, billId string) (int64, error) {
+	var position int64
+	result := db.Model(model).Where("bill_id = ? AND deleted_at IS NULL", billId).Select("COALESCE(MAX(position), 0) + 1").Scan(&position)
+	return position, result.Error
 }
 
 func (bm BillManager) GetAll() ([]models.Bill, error) {
@@ -64,6 +74,12 @@ func (bm BillManager) CreateAsync(bill models.Bill) (models.Bill, error) {
 			Service:   0.0,
 			Total:     0.0,
 		}
+	}
+	for i := range bill.BillItem {
+		bill.BillItem[i].Position = int64(i + 1)
+	}
+	for i := range bill.BillMember {
+		bill.BillMember[i].Position = int64(i + 1)
 	}
 	result := bm.DB.Create(&bill)
 	return bill, result.Error
@@ -259,6 +275,52 @@ func (bm BillManager) DynamicUpdateData(id string, tax float64, service float64,
 	bill.BillData.Service = service
 	bill.BillData.Rounding = *rounding
 	return bm.saveBillAmounts(bill)
+}
+
+// ErrInvalidOrder means a new order does not hold exactly the items or members of the bill.
+var ErrInvalidOrder = errors.New("order must hold every id of the bill exactly once")
+
+// DynamicUpdateOrder saves a new order of the items and/or members, a nil list keeps the current order.
+func (bm BillManager) DynamicUpdateOrder(billId string, itemIds []int64, memberIds []int64) (models.Bill, error) {
+	err := bm.DB.Transaction(func(tx *gorm.DB) error {
+		// lock the bill so two reorders at once can't mix, NO KEY as saving an item or member has to pass meanwhile
+		var bill models.Bill
+		if err := tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Where("id = ? AND deleted_at IS NULL", billId).First(&bill).Error; err != nil {
+			return fmt.Errorf("failed to get bill: %w", err)
+		}
+		if err := savePositions(tx, &models.BillItem{}, billId, itemIds); err != nil {
+			return fmt.Errorf("failed to update item order: %w", err)
+		}
+		if err := savePositions(tx, &models.BillMember{}, billId, memberIds); err != nil {
+			return fmt.Errorf("failed to update member order: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return models.Bill{}, err
+	}
+	return bm.GetByID(billId)
+}
+
+func savePositions(tx *gorm.DB, model interface{}, billId string, ids []int64) error {
+	if ids == nil {
+		return nil
+	}
+	var current []int64
+	if err := tx.Model(model).Where("bill_id = ? AND deleted_at IS NULL", billId).Order("id").Pluck("id", &current).Error; err != nil {
+		return err
+	}
+	sorted := slices.Clone(ids)
+	slices.Sort(sorted)
+	if !slices.Equal(sorted, current) {
+		return ErrInvalidOrder
+	}
+	for i, id := range ids {
+		if err := tx.Model(model).Where("id = ?", id).Update("position", i+1).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (bm BillManager) DynamicCreateItem(billId string, name string, price float64, quantity int) (models.Bill, error) {

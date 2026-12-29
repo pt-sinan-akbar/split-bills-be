@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/pt-sinan-akbar/helpers"
 	"github.com/pt-sinan-akbar/manager"
 	"github.com/pt-sinan-akbar/models"
+	"gorm.io/gorm"
 )
 
 type BillController struct {
@@ -203,6 +205,33 @@ func (bc BillController) DynamicUpdateData(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, updatedBill)
 	return
+}
+
+func (bc BillController) DynamicUpdateOrder(c *gin.Context) {
+	var req struct {
+		ItemIds   []int64 `json:"item_ids"`
+		MemberIds []int64 `json:"member_ids"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, helpers.ErrResponse{Message: err.Error()})
+		return
+	}
+	if req.ItemIds == nil && req.MemberIds == nil {
+		c.JSON(http.StatusBadRequest, helpers.ErrResponse{Message: "item_ids or member_ids is required"})
+		return
+	}
+	updatedBill, err := bc.BM.DynamicUpdateOrder(c.Param("id"), req.ItemIds, req.MemberIds)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, manager.ErrInvalidOrder) {
+			status = http.StatusBadRequest
+		} else if errors.Is(err, gorm.ErrRecordNotFound) {
+			status = http.StatusNotFound
+		}
+		c.JSON(status, helpers.ErrResponse{Message: err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, updatedBill)
 }
 
 func (bc BillController) DynamicUpdateItem(c *gin.Context) {

@@ -1334,6 +1334,9 @@ const docTemplate = `{
                 "name": {
                     "type": "string"
                 },
+                "position": {
+                    "type": "integer"
+                },
                 "price": {
                     "type": "number"
                 },
@@ -1379,6 +1382,9 @@ const docTemplate = `{
                 },
                 "name": {
                     "type": "string"
+                },
+                "position": {
+                    "type": "integer"
                 },
                 "price_owe": {
                     "type": "number"

@@ -58,6 +58,11 @@ func (bim BillItemManager) GetAll() ([]models.BillItem, error) {
 }
 
 func (bim BillItemManager) CreateAsync(billItem models.BillItem) (models.BillItem, error) {
+	position, err := nextPosition(bim.DB, &models.BillItem{}, billItem.BillId)
+	if err != nil {
+		return models.BillItem{}, err
+	}
+	billItem.Position = position
 	result := bim.DB.Create(&billItem)
 	return billItem, result.Error
 }
@@ -111,7 +116,8 @@ func (bim BillItemManager) EditAsync(id int, updateObj models.BillItem) error {
 		return err
 	}
 
-	if err := tx.Save(&obj).Error; err != nil {
+	// obj was read before this transaction, don't undo a reorder that happened in between
+	if err := tx.Omit("Position").Save(&obj).Error; err != nil {
 		tx.Rollback()
 		return err
 	}

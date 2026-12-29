@@ -8,6 +8,7 @@ type BillMember struct {
 	BillId    string     `gorm:"type:varchar(50);not null" json:"bill_id,omitempty"`
 	Name      string     `gorm:"type:varchar(50)" json:"name,omitempty"`
 	PriceOwe  *float64   `gorm:"type:decimal(10,2)" json:"price_owe"`
+	Position  int64      `gorm:"type:int;not null;default:0" json:"position"`
 	CreatedAt time.Time  `gorm:"type:timestamp" json:"created_at,omitempty"`
 	UpdatedAt time.Time  `gorm:"type:timestamp" json:"updated_at,omitempty"`
 	DeletedAt *time.Time `gorm:"type:timestamp" json:"-"`
